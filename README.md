@@ -45,6 +45,13 @@ The server communicates over stdio and is normally launched by your MCP client
 rather than run standalone, so a bare `uv run sports-mcp` will simply wait for a
 client to connect. Use it to confirm the command starts without errors.
 
+## Configuration
+
+- `SPORTS_MCP_CACHE_DIR` — directory for the SQLite cache file. Defaults to
+  `.sports_cache/` at the repo root when running from a source checkout, or
+  `~/.cache/sports-mcp` otherwise (e.g. when installed as a package on a
+  deploy host). Set this if the default location isn't writable.
+
 ## Connect to the MCP
 
 | Service   | Docs      |
