@@ -5,7 +5,6 @@ from fastmcp import FastMCP
 from fastmcp.server.providers import FileSystemProvider
 
 from sports_mcp.constants import TOOLS_DIR
-from sports_mcp.database.setup import setup_database
 
 mcp = FastMCP(
     "Sports Stats Server",
@@ -18,12 +17,11 @@ mcp = FastMCP(
 
 
 async def main() -> None:
-    """Initialize the cache database and run the MCP server."""
+    """Run the MCP server over stdio."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(name)s | %(levelname)s | %(message)s",
     )
-    setup_database()
     await mcp.run_async()
 
 

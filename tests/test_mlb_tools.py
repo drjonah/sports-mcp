@@ -1,15 +1,16 @@
 """Tests for the high-level MLB tools and their cache-first behavior."""
 
-import json
-import sqlite3
 from collections.abc import Iterator
 from datetime import date, timedelta
 from typing import Any
 
 import pytest
+from key_value.aio.protocols.key_value import AsyncKeyValue
 
 import sports_mcp.tools.mlb as mlb
-from sports_mcp.database.setup import SCHEMA
+from sports_mcp.cache.cache import set_cached
+from sports_mcp.cache.store import get_store, reset_store
+from sports_mcp.constants import SOURCE_MLB
 
 
 class FakeMLBClient:
@@ -76,14 +77,16 @@ class FakeMLBClient:
 
 
 @pytest.fixture
-def memory_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[sqlite3.Connection]:
-    """Point the MLB tools at a fresh in-memory cache database."""
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.executescript(SCHEMA)
-    monkeypatch.setattr(mlb, "get_connection", lambda: connection)
-    yield connection
-    connection.close()
+def memory_cache() -> Iterator[AsyncKeyValue]:
+    """Give each test an empty cache so entries never leak between them."""
+    reset_store()
+    yield get_store()
+    reset_store()
+
+
+def slate_key(date: str) -> str:
+    """Return the cache key get_mlb_slate stores its payload under."""
+    return mlb._cache_key(subject_type="slate", subject_id=date, stat_type="schedule")
 
 
 @pytest.fixture
@@ -98,7 +101,7 @@ def fake_client(monkeypatch: pytest.MonkeyPatch) -> FakeMLBClient:
 
 
 async def test_slate_calls_schedule_with_date(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """get_mlb_slate calls get_schedule with the requested date."""
     target = (date.today() + timedelta(days=1)).isoformat()
@@ -112,7 +115,7 @@ async def test_slate_calls_schedule_with_date(
 
 
 async def test_slate_second_call_is_cached(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """A repeated slate request is served from cache without a new fetch."""
     target = (date.today() + timedelta(days=1)).isoformat()
@@ -124,7 +127,7 @@ async def test_slate_second_call_is_cached(
 
 
 async def test_slate_strips_copyright_before_caching(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Fresh MLB payloads omit copyright metadata from output and storage."""
     fake_client.schedule_payload = {
@@ -134,25 +137,24 @@ async def test_slate_strips_copyright_before_caching(
     target = (date.today() + timedelta(days=1)).isoformat()
 
     result = await mlb.get_mlb_slate(target)
-    cached_payload = memory_db.execute("SELECT payload FROM stats_cache").fetchone()[
-        "payload"
-    ]
+    cached = await memory_cache.get(slate_key(target), collection=SOURCE_MLB)
 
     assert result == {"dates": []}
-    assert json.loads(cached_payload) == {"dates": []}
+    assert cached == {"dates": []}
 
 
 async def test_slate_strips_copyright_from_existing_cache(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Previously cached copyright metadata is omitted from tool output."""
     target = (date.today() + timedelta(days=1)).isoformat()
     await mlb.get_mlb_slate(target)
-    with memory_db:
-        memory_db.execute(
-            "UPDATE stats_cache SET payload = ?",
-            (json.dumps({"copyright": "Copyright MLB", "dates": []}),),
-        )
+    await set_cached(
+        slate_key(target),
+        {"copyright": "Copyright MLB", "dates": []},
+        collection=SOURCE_MLB,
+        ttl=mlb.SHORT_TTL,
+    )
 
     result = await mlb.get_mlb_slate(target)
 
@@ -164,7 +166,7 @@ async def test_slate_strips_copyright_from_existing_cache(
 
 
 async def test_standings_cached_and_params(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Standings hit the API once and are cached thereafter."""
     await mlb.get_mlb_standings()
@@ -175,7 +177,7 @@ async def test_standings_cached_and_params(
 
 
 async def test_standings_with_season(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Season param is forwarded to get_standings."""
     await mlb.get_mlb_standings("2024")
@@ -187,7 +189,7 @@ async def test_standings_with_season(
 
 
 async def test_recent_results_uses_date_range(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """get_mlb_recent_results calls get_schedule with a 3-day lookback."""
     result = await mlb.get_mlb_recent_results()
@@ -202,7 +204,7 @@ async def test_recent_results_uses_date_range(
 
 
 async def test_recent_results_limits_games_across_dates(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Recent results return only the requested number of latest games."""
     fake_client.schedule_payload = {
@@ -241,7 +243,7 @@ async def test_recent_results_limits_games_across_dates(
 
 
 async def test_team_schedule_next(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """The next schedule requests a future range and probable pitchers."""
     await mlb.get_mlb_team_schedule("133", "next")
@@ -256,7 +258,7 @@ async def test_team_schedule_next(
 
 
 async def test_team_schedule_last(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """direction='last' calls get_schedule with team_id, past range, and linescore."""
     await mlb.get_mlb_team_schedule("133", "last")
@@ -269,7 +271,7 @@ async def test_team_schedule_last(
 
 
 async def test_team_schedule_last_respects_last_n(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Historical team schedules return only the requested latest games."""
     fake_client.schedule_payload = {
@@ -291,7 +293,7 @@ async def test_team_schedule_last_respects_last_n(
 
 
 async def test_team_schedule_directions_use_different_cache_keys(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """next/last map to distinct cache keys."""
     await mlb.get_mlb_team_schedule("133", "next")
@@ -301,7 +303,7 @@ async def test_team_schedule_directions_use_different_cache_keys(
 
 
 async def test_team_schedule_rejects_bad_direction(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """An unknown direction raises ValueError before any fetch."""
     with pytest.raises(ValueError, match="direction"):
@@ -314,7 +316,7 @@ async def test_team_schedule_rejects_bad_direction(
 
 
 async def test_list_teams(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """list_mlb_teams calls list_teams on the client."""
     result = await mlb.list_mlb_teams()
@@ -324,7 +326,7 @@ async def test_list_teams(
 
 
 async def test_list_teams_cached(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Second call served from cache."""
     await mlb.list_mlb_teams()
@@ -337,7 +339,7 @@ async def test_list_teams_cached(
 
 
 async def test_player_game_log_respects_last_n(
-    memory_db: sqlite3.Connection, fake_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_client: FakeMLBClient
 ) -> None:
     """Player game logs return only the requested latest splits."""
     fake_client.game_log_payload = {

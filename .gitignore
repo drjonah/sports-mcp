@@ -217,8 +217,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Sports cache
-.sports_cache/
-
 # Priv
 .private/

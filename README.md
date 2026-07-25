@@ -45,12 +45,15 @@ The server communicates over stdio and is normally launched by your MCP client
 rather than run standalone, so a bare `uv run sports-mcp` will simply wait for a
 client to connect. Use it to confirm the command starts without errors.
 
-## Configuration
+## Caching
 
-- `SPORTS_MCP_CACHE_DIR` — directory for the SQLite cache file. Defaults to
-  `.sports_cache/` at the repo root when running from a source checkout, or
-  `~/.cache/sports-mcp` otherwise (e.g. when installed as a package on a
-  deploy host). Set this if the default location isn't writable.
+Responses from the sports APIs are cached in memory for as long as they stay
+fresh — 10 minutes for today's slate, 30 days for a ballpark's dimensions — so
+repeated questions about the same game or player don't re-hit the upstream API.
+
+The cache lives entirely in the server process. There is nothing to configure,
+nothing is written to disk, and restarting the server starts you over with an
+empty cache. See [docs/caching.md](docs/caching.md) for the design.
 
 ## Connect to the MCP
 
@@ -67,12 +70,13 @@ uv run pre-commit run --all-files
 
 ## FAQ
 
-1. Why is my cache so large?
+1. How do I clear the cache?
 
-The MCP will cache as much data as it can to improve speeds and lessen the
-number of API calls. To reset the cache, run:
+Restart the server. The cache is held in memory only, so it goes away with the
+process. There is no cache file to delete.
 
-```bash
-# Ensure in root of sports-mcp dir
-./scripts/resetdb.sh
-```
+2. Is the data I get back live?
+
+Not always. A response can be up to its TTL old — see the table in
+[docs/caching.md](docs/caching.md). Fast-moving data like today's schedule uses
+a 10-minute TTL; data that rarely changes is cached far longer.

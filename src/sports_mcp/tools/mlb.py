@@ -1,4 +1,4 @@
-"""MLB MCP tools with SQLite caching."""
+"""MLB MCP tools with cache-first fetching."""
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -8,13 +8,12 @@ from typing import Any
 from fastmcp.tools import tool
 
 from sports_mcp.apis.mlb import MLBClient
+from sports_mcp.cache.cache import get_cached, set_cached
 from sports_mcp.constants import (
     MLB_LEAGUE,
     SOURCE_MLB,
     SPORT_BASEBALL,
 )
-from sports_mcp.database.cache import get_cached, set_cached
-from sports_mcp.database.setup import get_connection
 
 # Cache TTLs
 SHORT_TTL = timedelta(minutes=10)  # today/future schedule, live standings
@@ -94,6 +93,33 @@ def _last_n_splits(payload: dict[str, Any], last_n: int) -> dict[str, Any]:
     return result
 
 
+def _cache_key(
+    *,
+    subject_type: str,
+    subject_id: str,
+    stat_type: str,
+    season: str = "",
+    league: str = MLB_LEAGUE,
+) -> str:
+    """Join the parts identifying an MLB payload into one opaque cache key.
+
+    The source is left out because it names the cache collection instead.
+
+    Args:
+        subject_type: Cache subject category, e.g. ``"team"``.
+        subject_id: Identifier for the subject within its category.
+        stat_type: The kind of data cached, e.g. ``"stats_hitting"``.
+        season: Optional season component of the key.
+        league: League component of the key (empty for sport-level data).
+
+    Returns:
+        The cache key.
+    """
+    return ":".join(
+        (SPORT_BASEBALL, league, season, subject_type, subject_id, stat_type)
+    )
+
+
 async def _cached_fetch_mlb(
     *,
     subject_type: str,
@@ -118,24 +144,19 @@ async def _cached_fetch_mlb(
     Returns:
         The cached or freshly fetched JSON payload.
     """
-    connection = get_connection()
-    key = ":".join(
-        (
-            SOURCE_MLB,
-            SPORT_BASEBALL,
-            league,
-            season,
-            subject_type,
-            subject_id,
-            stat_type,
-        )
+    key = _cache_key(
+        subject_type=subject_type,
+        subject_id=subject_id,
+        stat_type=stat_type,
+        season=season,
+        league=league,
     )
-    cached = get_cached(connection, key)
+    cached = await get_cached(key, collection=SOURCE_MLB)
     if cached is not None:
         return _without_copyright(cached)
     async with MLBClient() as client:
         payload = _without_copyright(await fetch(client))
-    set_cached(connection, key, payload, ttl)
+    await set_cached(key, payload, collection=SOURCE_MLB, ttl=ttl)
     return payload
 
 

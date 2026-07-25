@@ -1,12 +1,12 @@
 """Tests for MLB Stats API tools and their cache-first behavior."""
 
-import sqlite3
 from collections.abc import Iterator
 
 import pytest
+from key_value.aio.protocols.key_value import AsyncKeyValue
 
 import sports_mcp.tools.mlb as mlb
-from sports_mcp.database.setup import SCHEMA
+from sports_mcp.cache.store import get_store, reset_store
 
 
 class FakeMLBClient:
@@ -63,14 +63,11 @@ class FakeMLBClient:
 
 
 @pytest.fixture
-def memory_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[sqlite3.Connection]:
-    """Point the MLB tools at a fresh in-memory cache database."""
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.executescript(SCHEMA)
-    monkeypatch.setattr(mlb, "get_connection", lambda: connection)
-    yield connection
-    connection.close()
+def memory_cache() -> Iterator[AsyncKeyValue]:
+    """Give each test an empty cache so entries never leak between them."""
+    reset_store()
+    yield get_store()
+    reset_store()
 
 
 @pytest.fixture
@@ -85,7 +82,7 @@ def fake_mlb_client(monkeypatch: pytest.MonkeyPatch) -> FakeMLBClient:
 
 
 async def test_team_stats_hitting(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """get_mlb_team_stats forwards team_id, group, and season."""
     result = await mlb.get_mlb_team_stats("133", "hitting", "2024")
@@ -95,7 +92,7 @@ async def test_team_stats_hitting(
 
 
 async def test_team_stats_cached(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Second identical call hits cache."""
     await mlb.get_mlb_team_stats("133", "hitting", "2024")
@@ -105,7 +102,7 @@ async def test_team_stats_cached(
 
 
 async def test_team_stats_different_groups_different_cache_keys(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Hitting and pitching use distinct cache keys."""
     await mlb.get_mlb_team_stats("133", "hitting", "2024")
@@ -115,7 +112,7 @@ async def test_team_stats_different_groups_different_cache_keys(
 
 
 async def test_team_stats_rejects_bad_group(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Invalid group raises ValueError before any fetch."""
     with pytest.raises(ValueError, match="group"):
@@ -128,7 +125,7 @@ async def test_team_stats_rejects_bad_group(
 
 
 async def test_player_profile(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """get_mlb_player_profile calls get_person."""
     result = await mlb.get_mlb_player_profile("592450")
@@ -138,7 +135,7 @@ async def test_player_profile(
 
 
 async def test_player_profile_cached(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Second call served from cache."""
     await mlb.get_mlb_player_profile("592450")
@@ -151,7 +148,7 @@ async def test_player_profile_cached(
 
 
 async def test_player_stats_pitching(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """get_mlb_player_stats forwards person_id, group, and season."""
     result = await mlb.get_mlb_player_stats("592450", "pitching", "2024")
@@ -161,7 +158,7 @@ async def test_player_stats_pitching(
 
 
 async def test_player_stats_rejects_bad_group(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Invalid group raises ValueError before any fetch."""
     with pytest.raises(ValueError, match="group"):
@@ -174,7 +171,7 @@ async def test_player_stats_rejects_bad_group(
 
 
 async def test_venue(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """get_mlb_venue calls get_venue."""
     result = await mlb.get_mlb_venue("15")
@@ -184,7 +181,7 @@ async def test_venue(
 
 
 async def test_venue_cached(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Second call served from cache."""
     await mlb.get_mlb_venue("15")
@@ -197,7 +194,7 @@ async def test_venue_cached(
 
 
 async def test_list_venues(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """list_mlb_venues calls list_venues."""
     result = await mlb.list_mlb_venues()
@@ -207,7 +204,7 @@ async def test_list_venues(
 
 
 async def test_list_venues_cached(
-    memory_db: sqlite3.Connection, fake_mlb_client: FakeMLBClient
+    memory_cache: AsyncKeyValue, fake_mlb_client: FakeMLBClient
 ) -> None:
     """Second call served from cache."""
     await mlb.list_mlb_venues()
